@@ -12,6 +12,7 @@ expensive to reverse; don't write one for anything that's easy to change.
 | [0005](0005-fixtures.md) | One set of YAML fixtures for unit tests now and kind later | Accepted |
 | [0006](0006-bare-run-checks-dns-and-kube-proxy.md) | A bare `kubectl lost` checks DNS and kube-proxy, then prints help | Accepted |
 | [0007](0007-per-context-config.md) | Per-context overrides in `~/.kube/lost.yaml` | Accepted |
+| [0008](0008-finding-pods-and-the-port.md) | Finding pods A and B, and which port to check | Accepted |
 
 ## Deferred (decide when the work needs it, not before)
 

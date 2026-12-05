@@ -1,5 +1,11 @@
 // Package health checks the cluster-wide pieces every pod-to-pod path depends on:
 // cluster DNS and kube-proxy (ADR 0006).
+//
+// Each check takes a context (for the time budget), a clientset (cs, to read from the
+// cluster) and an optional override from ~/.kube/lost.yaml, and returns one Result.
+// Checks only read; they never change anything in the cluster. They take
+// kubernetes.Interface rather than the concrete client, so tests can pass a fake one
+// filled with test objects.
 package health
 
 import (
@@ -18,11 +24,18 @@ import (
 	"k8s.io/client-go/kubernetes"
 )
 
+// ErrConfiguredNotFound is a "sentinel" error: callers compare against it with
+// errors.Is to tell this case apart from other errors.
+//
 // ErrConfiguredNotFound means an override in lost.yaml names an object that doesn't
 // exist. The check reports it as ✗, never falling back to discovery (ADR 0007).
 var ErrConfiguredNotFound = errors.New("configured in lost.yaml but not found")
 
 // findDNSService returns the Service that cluster DNS sits behind.
+//
+// Pods resolve names by asking the IP in their /etc/resolv.conf, which is this
+// Service's ClusterIP. The Service forwards to the DNS pods (usually CoreDNS). Its
+// name varies by distribution, hence the search below.
 //
 // With an override it looks only there; a missing Service is ErrConfiguredNotFound.
 // Without one it tries, in order:
@@ -43,14 +56,19 @@ func findDNSService(ctx context.Context, cs kubernetes.Interface, override *conf
 		return svc, err
 	}
 
+	// Step 1: the usual name.
 	svc, err := cs.CoreV1().Services("kube-system").Get(ctx, "kube-dns", metav1.GetOptions{})
 	if err == nil {
 		return svc, nil
 	}
+	// NotFound means "try the next place". Anything else (Forbidden, timeout) means we
+	// can't tell, so stop and report it.
 	if !apierrors.IsNotFound(err) {
 		return nil, err
 	}
 
+	// Step 2: search every namespace by label. NamespaceAll is "", which the API
+	// reads as "all namespaces" (like kubectl -A).
 	list, err := cs.CoreV1().Services(metav1.NamespaceAll).List(ctx, metav1.ListOptions{
 		LabelSelector: "k8s-app=kube-dns",
 	})
@@ -69,6 +87,7 @@ func findDNSService(ctx context.Context, cs kubernetes.Interface, override *conf
 		return &list.Items[0], nil
 	}
 
+	// Step 3: OpenShift's name.
 	svc, err = cs.CoreV1().Services("openshift-dns").Get(ctx, "dns-default", metav1.GetOptions{})
 	if err == nil {
 		return svc, nil
@@ -81,9 +100,14 @@ func findDNSService(ctx context.Context, cs kubernetes.Interface, override *conf
 
 // CheckDNS finds the cluster DNS Service and judges it by its ready endpoints:
 // ✗ when none are ready, ✓ otherwise (noting "degraded" when only some are).
+//
+// Why endpoints: a Service is only a stable IP; it forwards to the pods listed in its
+// EndpointSlices, and only those marked ready get traffic. Zero ready endpoints means
+// every DNS lookup in the cluster fails, whatever state the pods themselves claim.
 func CheckDNS(ctx context.Context, cs kubernetes.Interface, override *config.DNS) Result {
 	const name = "dns"
 	svc, err := findDNSService(ctx, cs, override)
+	// A switch with no value runs the first case whose condition is true.
 	switch {
 	case errors.Is(err, ErrConfiguredNotFound):
 		return fail(name, err.Error(), "fix or remove dns.service for this context in ~/.kube/lost.yaml")
@@ -96,6 +120,8 @@ func CheckDNS(ctx context.Context, cs kubernetes.Interface, override *config.DNS
 	}
 
 	ref := svc.Namespace + "/" + svc.Name
+	// A Service's EndpointSlices carry the label kubernetes.io/service-name=<service>,
+	// which is how we find them. A big Service can have several slices.
 	slices, err := cs.DiscoveryV1().EndpointSlices(svc.Namespace).List(ctx, metav1.ListOptions{
 		LabelSelector: discoveryv1.LabelServiceName + "=" + svc.Name,
 	})
@@ -132,6 +158,8 @@ func countEndpoints(slices []discoveryv1.EndpointSlice) (ready, total int) {
 				continue
 			}
 			isReady := ep.Conditions.Ready == nil || *ep.Conditions.Ready
+			// Ready if any slice says so. A missing key reads as false, so the first
+			// sighting just stores isReady.
 			seen[key] = seen[key] || isReady
 		}
 	}
@@ -144,6 +172,8 @@ func countEndpoints(slices []discoveryv1.EndpointSlice) (ready, total int) {
 	return ready, total
 }
 
+// dnsPodsHint builds the "fix:" command for a DNS failure: list the DNS pods using the
+// Service's own pod selector, or, for a Service without one, its EndpointSlices.
 func dnsPodsHint(svc *corev1.Service) string {
 	if len(svc.Spec.Selector) > 0 {
 		return fmt.Sprintf("kubectl -n %s get pods -l %s", svc.Namespace, labels.Set(svc.Spec.Selector))
