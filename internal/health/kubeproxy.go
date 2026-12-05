@@ -13,6 +13,10 @@ import (
 	"k8s.io/client-go/kubernetes"
 )
 
+// kube-proxy runs on every node and turns Service IPs into real pod IPs (by writing
+// iptables/IPVS rules on that node). If it isn't running on a node, pods on that node
+// can't reach any Service, even though pod-to-pod IPs still work.
+//
 // kubeProxySelectors cover the DaemonSet install (kubeadm, kind, EKS) and the static-pod
 // install (GKE, RKE2). They're tried in order; the first that finds pods wins.
 var kubeProxySelectors = []string{"k8s-app=kube-proxy", "component=kube-proxy"}
@@ -24,17 +28,23 @@ var kubeProxySelectors = []string{"k8s-app=kube-proxy", "component=kube-proxy"}
 func CheckKubeProxy(ctx context.Context, cs kubernetes.Interface, override *config.KubeProxy) Result {
 	const name = "kube-proxy"
 
+	// Step 1: which nodes are Ready? Those are the ones that should have kube-proxy.
+	// Nodes aren't in a namespace, so there's no namespace argument here.
 	nodes, err := cs.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return unknown(name, "can't list nodes: "+err.Error(), "")
 	}
 	var readyNodes []string
+	// Indexing (&nodes.Items[i]) instead of "for _, n := range" avoids copying each
+	// Node struct, which is large.
 	for i := range nodes.Items {
 		if nodeReady(&nodes.Items[i]) {
 			readyNodes = append(readyNodes, nodes.Items[i].Name)
 		}
 	}
 
+	// Step 2: find the kube-proxy pods, with the built-in selectors in all namespaces,
+	// or only where lost.yaml says.
 	ns, selectors := metav1.NamespaceAll, kubeProxySelectors
 	if override != nil {
 		ns, selectors = override.Namespace, []string{override.Selector}
@@ -58,6 +68,9 @@ func CheckKubeProxy(ctx context.Context, cs kubernetes.Interface, override *conf
 		return unknown(name, "no Ready nodes to check kube-proxy against", "")
 	}
 
+	// Step 3: mark each node that has a Ready kube-proxy pod (Spec.NodeName is the node
+	// the pod was scheduled to), then list the Ready nodes left unmarked.
+	//
 	// kubeadm's kube-proxy has no readiness probe, so Ready here means "process is up",
 	// and it also catches CrashLoopBackOff (phase Running, Ready false).
 	healthy := map[string]bool{}
@@ -72,7 +85,7 @@ func CheckKubeProxy(ctx context.Context, cs kubernetes.Interface, override *conf
 			missing = append(missing, n)
 		}
 	}
-	sort.Strings(missing)
+	sort.Strings(missing) // stable output, so the same cluster always prints the same line
 
 	ok := len(readyNodes) - len(missing)
 	if len(missing) > 0 {
@@ -97,6 +110,8 @@ func listFirstMatch(ctx context.Context, cs kubernetes.Interface, ns string, sel
 	return nil, "", nil
 }
 
+// shortList joins at most max items, then says how many more there are, so a big
+// cluster doesn't print a hundred node names on one line.
 func shortList(items []string, max int) string {
 	if len(items) <= max {
 		return strings.Join(items, ", ")
@@ -104,6 +119,7 @@ func shortList(items []string, max int) string {
 	return fmt.Sprintf("%s (+%d more)", strings.Join(items[:max], ", "), len(items)-max)
 }
 
+// describeNS turns a namespace into words for a message ("" means all namespaces).
 func describeNS(ns string) string {
 	if ns == "" {
 		return "any namespace"
@@ -111,6 +127,7 @@ func describeNS(ns string) string {
 	return "namespace " + ns
 }
 
+// nsFlag turns a namespace into the kubectl flag for the "fix:" command.
 func nsFlag(ns string) string {
 	if ns == "" {
 		return "-A"
