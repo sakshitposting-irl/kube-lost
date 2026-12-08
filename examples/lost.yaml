@@ -1,0 +1,35 @@
+# Example ~/.kube/lost.yaml for kubectl-lost (ADR 0007).
+#
+# The file is optional. Without it, kubectl-lost finds cluster DNS and kube-proxy on
+# its own. Add it only for clusters where they live somewhere unusual.
+#
+# Copy it into place and change the context names to yours:
+#
+#   cp examples/lost.yaml ~/.kube/lost.yaml
+#
+# Rules (anything else is rejected and kubectl-lost exits 2):
+#   - Only the keys shown here exist. A typo such as "kubeProxi" or "servce" is an error.
+#   - Each key may appear once per block.
+#   - Context names are NOT checked: a typo there means that override is never used.
+#   - When an override is set, discovery is skipped. If the object it names doesn't
+#     exist, the check is ✗ instead of falling back to discovery.
+
+contexts:                            # required top-level key
+
+  # One block per kube context, named as in ~/.kube/config
+  # (see: kubectl config get-contexts).
+  prod-eu:
+
+    # Optional. Where cluster DNS is.
+    dns:
+      service: net-system/coredns    # required: <namespace>/<name> of the DNS Service
+
+    # Optional. Where the kube-proxy pods are.
+    kubeProxy:
+      namespace: net-system          # optional: omit to search all namespaces
+      selector: app=kube-proxy       # required: label selector, same syntax as kubectl -l
+
+  # A context can override just one of the two; the other is still discovered.
+  staging:
+    kubeProxy:
+      selector: component=kube-proxy,tier=node
