@@ -5,12 +5,24 @@ package snapshot
 import (
 	"context"
 
+	"kubectl-lost/internal/config"
+	"kubectl-lost/internal/health"
+
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/client-go/kubernetes"
 )
+
+// Request is what the user asked for.
+type Request struct {
+	A, B  Ref
+	Scope Scope
+	Port  int32       // --port, 0 when not given
+	DNS   *config.DNS // the override from lost.yaml, nil to discover it
+}
 
 // Snapshot is what the cluster looked like at the start of the run.
 type Snapshot struct {
@@ -21,6 +33,9 @@ type Snapshot struct {
 	Slices   []discoveryv1.EndpointSlice // all in B's namespace
 
 	Policies map[string][]networkingv1.NetworkPolicy // by namespace: A's and B's
+
+	DNSService *corev1.Service // cluster DNS; nil when not found
+	DNSPods    []corev1.Pod    // the pods behind it
 
 	// NamespaceLabels has the labels of the namespaces that matter, by name.
 	NamespaceLabels map[string]map[string]string
@@ -36,6 +51,7 @@ type Kind string
 const (
 	Services Kind = "Services"
 	Slices   Kind = "EndpointSlices"
+	DNS      Kind = "cluster DNS"
 )
 
 // Policies and namespaces are read one namespace at a time, so each has its own key.
@@ -44,12 +60,12 @@ func LabelsOf(ns string) Kind   { return Kind("namespace " + ns) }
 
 // Gather makes every API call. Failing to find either pod is an error: there's nothing
 // to diagnose. Any other failure is recorded in Errors and the run continues.
-func Gather(ctx context.Context, cs kubernetes.Interface, a, b Ref, scope Scope, port int32) (*Snapshot, error) {
-	podA, err := findPod(ctx, cs, a, scope)
+func Gather(ctx context.Context, cs kubernetes.Interface, req Request) (*Snapshot, error) {
+	podA, err := findPod(ctx, cs, req.A, req.Scope)
 	if err != nil {
 		return nil, err
 	}
-	podB, err := findPod(ctx, cs, b, scope)
+	podB, err := findPod(ctx, cs, req.B, req.Scope)
 	if err != nil {
 		return nil, err
 	}
@@ -57,7 +73,7 @@ func Gather(ctx context.Context, cs kubernetes.Interface, a, b Ref, scope Scope,
 		return nil, errSamePod
 	}
 	s := &Snapshot{
-		A: podA, B: podB, Port: port,
+		A: podA, B: podB, Port: req.Port,
 		Policies:        map[string][]networkingv1.NetworkPolicy{},
 		NamespaceLabels: map[string]map[string]string{},
 		Errors:          map[Kind]error{},
@@ -86,7 +102,32 @@ func Gather(ctx context.Context, cs kubernetes.Interface, a, b Ref, scope Scope,
 	}
 	s.gatherNamespace(ctx, cs, podA.Namespace)
 	s.gatherNamespace(ctx, cs, podB.Namespace)
+	if err := s.gatherDNS(ctx, cs, req.DNS); err != nil {
+		s.Errors[DNS] = err
+	}
 	return s, nil
+}
+
+// gatherDNS reads the cluster DNS Service, its pods and their namespace's labels: what
+// it takes to tell whether A's egress policies let it resolve names.
+func (s *Snapshot) gatherDNS(ctx context.Context, cs kubernetes.Interface, override *config.DNS) error {
+	svc, err := health.FindDNSService(ctx, cs, override)
+	if err != nil || svc == nil {
+		return err
+	}
+	s.DNSService = svc
+	s.gatherNamespace(ctx, cs, svc.Namespace)
+	if len(svc.Spec.Selector) == 0 {
+		return nil
+	}
+	pods, err := cs.CoreV1().Pods(svc.Namespace).List(ctx, metav1.ListOptions{
+		LabelSelector: labels.Set(svc.Spec.Selector).String(),
+	})
+	if err != nil {
+		return err
+	}
+	s.DNSPods = pods.Items
+	return nil
 }
 
 func (s *Snapshot) gatherNamespace(ctx context.Context, cs kubernetes.Interface, name string) {

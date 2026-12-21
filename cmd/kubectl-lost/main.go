@@ -188,14 +188,17 @@ func connectAndDiagnose(kubeFlags *genericclioptions.ConfigFlags, a, b string, p
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		return 2
 	}
-	scope := snapshot.Scope{Namespace: ns, Explicit: *kubeFlags.Namespace != ""}
-	return diagnose(ctx, cs, overrides, refA, refB, scope, port, stdout, stderr)
+	req := snapshot.Request{
+		A: refA, B: refB, Port: port, DNS: overrides.DNS,
+		Scope: snapshot.Scope{Namespace: ns, Explicit: *kubeFlags.Namespace != ""},
+	}
+	return diagnose(ctx, cs, overrides, req, stdout, stderr)
 }
 
 // diagnose is the part of the two-pod command that needs only a client, so tests can
 // run it against a fake one.
-func diagnose(ctx context.Context, cs kubernetes.Interface, overrides config.Context, a, b snapshot.Ref, scope snapshot.Scope, port int32, stdout, stderr io.Writer) int {
-	snap, err := snapshot.Gather(ctx, cs, a, b, scope, port)
+func diagnose(ctx context.Context, cs kubernetes.Interface, overrides config.Context, req snapshot.Request, stdout, stderr io.Writer) int {
+	snap, err := snapshot.Gather(ctx, cs, req)
 	if err != nil {
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		return 2
@@ -204,6 +207,7 @@ func diagnose(ctx context.Context, cs kubernetes.Interface, overrides config.Con
 	// The cluster-wide checks come first: if DNS is down nothing below matters (ADR 0006).
 	results := append(clusterChecks(ctx, cs, overrides), checks.Run(snap)...)
 	health.Render(stdout, results)
+	fmt.Fprint(stdout, "\n"+checks.Verdict(results))
 	return exitCode(results)
 }
 

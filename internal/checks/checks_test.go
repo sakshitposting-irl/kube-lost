@@ -50,6 +50,12 @@ func load(t *testing.T, files ...string) []runtime.Object {
 	return objs
 }
 
+func request(port int32) snapshot.Request {
+	return snapshot.Request{
+		A: snapshot.Ref{Namespace: "web", Name: "web"}, B: snapshot.Ref{Namespace: "payments", Name: "api"}, Port: port,
+	}
+}
+
 type want struct {
 	check  string // Result.Name
 	status health.Status
@@ -76,8 +82,7 @@ func runPath(t *testing.T, cases []pathCase) {
 					return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: c.forbid}, "", nil)
 				})
 			}
-			s, err := snapshot.Gather(context.Background(), cs, snapshot.Ref{Namespace: "web", Name: "web"},
-				snapshot.Ref{Namespace: "payments", Name: "api"}, snapshot.Scope{}, c.port)
+			s, err := snapshot.Gather(context.Background(), cs, request(c.port))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -177,13 +182,13 @@ func TestNetworkPolicies(t *testing.T) {
 		{name: "ipBlock except", files: []string{"netpol-ipblock-except.yaml"}, want: []want{
 			{"ingress", fail, "doesn't cover A's IP 10.42.0.5"}}},
 		{name: "A on hostNetwork", files: []string{"a-hostnetwork.yaml"}, want: []want{
-			{"egress", unknown, "uses hostNetwork"}, {"ingress", unknown, "A uses hostNetwork"}}},
+			{"egress", unknown, "uses hostNetwork"}, {"ingress", unknown, "A uses hostNetwork"}, {"A's DNS", unknown, "uses hostNetwork"}}},
 		{name: "unknown port", files: []string{"b-no-ports.yaml"}, want: []want{
 			{"service", unknown, "no Service selects B"}, {"ingress", unknown, "the port is unknown"}}},
 		{name: "unknown port, given with --port", port: 8080, files: []string{"b-no-ports.yaml"}, want: []want{
 			{"service", unknown, "no Service selects B"}, {"ingress", pass, "allowed by"}}},
 		{name: "policies forbidden", forbid: "networkpolicies", want: []want{
-			{"egress", unknown, "can't list NetworkPolicies"}, {"ingress", unknown, "can't list NetworkPolicies"}}},
+			{"egress", unknown, "can't list NetworkPolicies"}, {"ingress", unknown, "can't list NetworkPolicies"}, {"A's DNS", unknown, "can't list NetworkPolicies"}}},
 		{name: "pod IP narrows down a Service failure", files: []string{"b-not-ready.yaml"}, want: []want{
 			{"endpoints", fail, ""}, {"pod IP", pass, "the break is at the Service"}}},
 	})
@@ -195,8 +200,7 @@ func TestUnreadableNamespaceLabels(t *testing.T) {
 	cs.PrependReactor("get", "namespaces", func(k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "namespaces"}, "", nil)
 	})
-	s, err := snapshot.Gather(context.Background(), cs, snapshot.Ref{Namespace: "web", Name: "web"},
-		snapshot.Ref{Namespace: "payments", Name: "api"}, snapshot.Scope{}, 0)
+	s, err := snapshot.Gather(context.Background(), cs, request(0))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,6 +208,39 @@ func TestUnreadableNamespaceLabels(t *testing.T) {
 		r := checkPolicies(s, dir, []target{{8080, "TCP"}})[0]
 		if r.Status != health.Unknown || !strings.Contains(strings.Join(r.Details, "\n"), "can't read the labels") {
 			t.Errorf("%s: got %s %q %q", dir, r.Status.Symbol(), r.Summary, r.Details)
+		}
+	}
+}
+
+func TestDNS(t *testing.T) {
+	const pass, fail, unknown = health.Pass, health.Fail, health.Unknown
+	runPath(t, []pathCase{
+		{name: "healthy", want: []want{{"A's DNS", pass, "uses cluster DNS"}}},
+		{name: "egress policy forgets DNS", files: []string{"netpol-egress-no-dns.yaml"}, want: []want{
+			{"A's DNS", fail, "blocked from cluster DNS"}, {"A's DNS", fail, "wants namespace labels"}}},
+		{name: "dnsPolicy Default", files: []string{"a-dns-default.yaml"}, want: []want{
+			{"A's DNS", fail, "dnsPolicy is Default"}}},
+		{name: "hostNetwork with ClusterFirst", files: []string{"a-dns-hostnetwork.yaml", "netpol-none.yaml"}, want: []want{
+			{"A's DNS", fail, "ClusterFirstWithHostNet"}}},
+		{name: "own nameservers", files: []string{"a-dns-none.yaml"}, want: []want{
+			{"A's DNS", unknown, "1.1.1.1"}}},
+		{name: "low ndots", files: []string{"a-dns-ndots.yaml"}, want: []want{
+			{"A's DNS", pass, "ndots is 1"}}},
+		{name: "bad DNS doesn't matter without a Service", files: []string{"a-dns-default.yaml", "b-no-ports.yaml"}, port: 8080, want: []want{
+			{"service", unknown, ""}, {"A's DNS", health.Skipped, ""}}},
+	})
+}
+
+func TestVerdict(t *testing.T) {
+	r := func(name string, s health.Status) health.Result { return health.Result{Name: name, Status: s} }
+	for want, rs := range map[string][]health.Result{
+		"show no blocker":              {r("dns", health.Pass), r("path", health.Skipped)},
+		"1 check couldn't tell":        {r("dns", health.Pass), r("egress", health.Unknown)},
+		"breaks at: service, ingress.": {r("service", health.Fail), r("service", health.Fail), r("ingress", health.Fail), r("dns", health.Unknown)},
+	} {
+		got := Verdict(rs)
+		if !strings.Contains(got, want) || !strings.Contains(got, "Can't see") {
+			t.Errorf("want %q in:\n%s", want, got)
 		}
 	}
 }

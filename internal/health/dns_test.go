@@ -74,7 +74,7 @@ func TestFindDNSService(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got, err := findDNSService(context.Background(), fake.NewClientset(c.objs...), nil)
+			got, err := FindDNSService(context.Background(), fake.NewClientset(c.objs...), nil)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -95,7 +95,7 @@ func TestFindDNSServiceForbidden(t *testing.T) {
 		return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "services"}, "kube-dns", nil)
 	})
 
-	got, err := findDNSService(context.Background(), cs, nil)
+	got, err := FindDNSService(context.Background(), cs, nil)
 	if !apierrors.IsForbidden(err) {
 		t.Fatalf("want a Forbidden error, got svc=%v err=%v", got, err)
 	}
@@ -106,7 +106,7 @@ func TestFindDNSServiceOverride(t *testing.T) {
 
 	t.Run("configured Service exists: used even though kube-dns exists too", func(t *testing.T) {
 		cs := fake.NewClientset(svc("kube-system", "kube-dns", dnsLabel), svc("net-system", "coredns", nil))
-		got, err := findDNSService(context.Background(), cs, override)
+		got, err := FindDNSService(context.Background(), cs, override)
 		if err != nil || got.Namespace+"/"+got.Name != "net-system/coredns" {
 			t.Fatalf("got %v, err %v", got, err)
 		}
@@ -114,7 +114,7 @@ func TestFindDNSServiceOverride(t *testing.T) {
 
 	t.Run("configured Service missing: error, no fallback to kube-dns", func(t *testing.T) {
 		cs := fake.NewClientset(svc("kube-system", "kube-dns", dnsLabel))
-		got, err := findDNSService(context.Background(), cs, override)
+		got, err := FindDNSService(context.Background(), cs, override)
 		if !errors.Is(err, ErrConfiguredNotFound) || got != nil {
 			t.Fatalf("want ErrConfiguredNotFound and no Service, got %v, err %v", got, err)
 		}

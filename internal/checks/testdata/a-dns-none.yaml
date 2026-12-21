@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: Pod
+metadata: {name: web, namespace: web, labels: {app: web}}
+spec:
+  nodeName: n1
+  dnsPolicy: None
+  dnsConfig: {nameservers: [1.1.1.1]}
+  containers: [{name: web, image: nginx}]
+status:
+  phase: Running
+  podIP: 10.42.0.5
+  conditions: [{type: Ready, status: "True"}]

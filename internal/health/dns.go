@@ -31,7 +31,7 @@ import (
 // exist. The check reports it as ✗, never falling back to discovery (ADR 0007).
 var ErrConfiguredNotFound = errors.New("configured in lost.yaml but not found")
 
-// findDNSService returns the Service that cluster DNS sits behind.
+// FindDNSService returns the Service that cluster DNS sits behind.
 //
 // Pods resolve names by asking the IP in their /etc/resolv.conf, which is this
 // Service's ClusterIP. The Service forwards to the DNS pods (usually CoreDNS). Its
@@ -46,7 +46,7 @@ var ErrConfiguredNotFound = errors.New("configured in lost.yaml but not found")
 //
 // and returns (nil, nil) when none exists. Any error other than NotFound is returned
 // as-is, so the caller can report "?" instead of guessing.
-func findDNSService(ctx context.Context, cs kubernetes.Interface, override *config.DNS) (*corev1.Service, error) {
+func FindDNSService(ctx context.Context, cs kubernetes.Interface, override *config.DNS) (*corev1.Service, error) {
 	if override != nil {
 		ns, name := override.Ref()
 		svc, err := cs.CoreV1().Services(ns).Get(ctx, name, metav1.GetOptions{})
@@ -106,7 +106,7 @@ func findDNSService(ctx context.Context, cs kubernetes.Interface, override *conf
 // every DNS lookup in the cluster fails, whatever state the pods themselves claim.
 func CheckDNS(ctx context.Context, cs kubernetes.Interface, override *config.DNS) Result {
 	const name = "dns"
-	svc, err := findDNSService(ctx, cs, override)
+	svc, err := FindDNSService(ctx, cs, override)
 	// A switch with no value runs the first case whose condition is true.
 	switch {
 	case errors.Is(err, ErrConfiguredNotFound):
