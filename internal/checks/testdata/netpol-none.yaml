@@ -1,0 +1,10 @@
+# Policies that select no pod in the test, so neither side is isolated.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: web-egress, namespace: web}
+spec: {podSelector: {matchLabels: {app: other}}, policyTypes: [Egress]}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: api-ingress, namespace: payments}
+spec: {podSelector: {matchLabels: {app: other}}, policyTypes: [Ingress]}

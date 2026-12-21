@@ -37,6 +37,7 @@ Service drops it (EndpointSlice `ready: false`) and requests through the Service
 - `--port` is the **Service port**, what A dials and what the user sees in their app's config
   or error. We follow it to B's container port and show both: `80 → 8080 (http)`.
 - No `--port`: a Service with one port uses that port, and the output says so.
+- No `--port`: a Service with several ports has every port checked, one line each.
 - `--port` given but no Service selecting B exposes it: ✗, listing the ports they do expose
   ("no Service in front of B exposes port 80; api has 8080"). That mismatch is most likely
   the bug, so it's a failure, not a `?`.
@@ -52,6 +53,8 @@ Service drops it (EndpointSlice `ready: false`) and requests through the Service
   user to re-run with a different flag.
 - Headless Services (`clusterIP: None`, StatefulSets) are reached via pod IPs from DNS. DNS
   also leaves out not-Ready pods unless `publishNotReadyAddresses` is set, so readiness still
-  matters there. How they're checked is decided when the Service checks are built.
+  matters there. The Service's port mapping doesn't apply: A dials the container port. So
+  for a headless Service `--port` is the container port, and dialling a Service port whose
+  `targetPort` differs is reported.
 - The CLI moves to Cobra and `cli-runtime` as ADR 0001 already says, so kubectl's usual flags
   (`-n`, `--context`, `--as`, ...) work. `main.go` currently uses Go's `flag` package.

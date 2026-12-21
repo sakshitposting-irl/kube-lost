@@ -195,7 +195,7 @@ func connectAndDiagnose(kubeFlags *genericclioptions.ConfigFlags, a, b string, p
 // diagnose is the part of the two-pod command that needs only a client, so tests can
 // run it against a fake one.
 func diagnose(ctx context.Context, cs kubernetes.Interface, overrides config.Context, a, b snapshot.Ref, scope snapshot.Scope, port int32, stdout, stderr io.Writer) int {
-	snap, err := snapshot.Gather(ctx, cs, a, b, scope)
+	snap, err := snapshot.Gather(ctx, cs, a, b, scope, port)
 	if err != nil {
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		return 2

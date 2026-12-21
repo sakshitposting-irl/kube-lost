@@ -43,15 +43,19 @@ func (s Status) Symbol() string {
 type Result struct {
 	Name    string // which check: "dns", "kube-proxy"
 	Status  Status
-	Summary string // what was found
-	Fix     string // a next step for the user, often a kubectl command; "" for none
+	Summary string   // what was found
+	Details []string // the reasons, one per line; often empty
+	Fix     string   // a next step for the user, often a kubectl command; "" for none
 }
 
-// Render prints one line per result, with the fix indented under it.
+// Render prints one line per result, with the reasons and the fix indented under it.
 func Render(w io.Writer, rs []Result) {
 	for _, r := range rs {
 		// %-11s pads the name to 11 characters, so the summaries line up in a column.
 		fmt.Fprintf(w, "%s %-11s %s\n", r.Status.Symbol(), r.Name, r.Summary)
+		for _, d := range r.Details {
+			fmt.Fprintf(w, "  %-11s %s\n", "", d)
+		}
 		if r.Fix != "" {
 			fmt.Fprintf(w, "  %-11s fix: %s\n", "", r.Fix)
 		}

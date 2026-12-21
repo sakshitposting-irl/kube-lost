@@ -1,0 +1,149 @@
+package checks
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"kubectl-lost/internal/health"
+	"kubectl-lost/internal/snapshot"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/kubernetes/scheme"
+	k8stesting "k8s.io/client-go/testing"
+)
+
+// load reads fixture files into objects. Later files replace objects of earlier ones
+// with the same kind/namespace/name, or add new ones (ADR 0005).
+func load(t *testing.T, files ...string) []runtime.Object {
+	t.Helper()
+	var order []string
+	byKey := map[string]runtime.Object{}
+	for _, f := range files {
+		data, err := os.ReadFile(filepath.Join("testdata", f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, doc := range strings.Split(string(data), "\n---\n") {
+			obj, gvk, err := scheme.Codecs.UniversalDeserializer().Decode([]byte(doc), nil, nil)
+			if err != nil {
+				t.Fatalf("%s: %v", f, err)
+			}
+			m, _ := meta.Accessor(obj)
+			key := gvk.Kind + "/" + m.GetNamespace() + "/" + m.GetName()
+			if _, seen := byKey[key]; !seen {
+				order = append(order, key)
+			}
+			byKey[key] = obj
+		}
+	}
+	var objs []runtime.Object
+	for _, k := range order {
+		objs = append(objs, byKey[k])
+	}
+	return objs
+}
+
+type want struct {
+	check  string // Result.Name
+	status health.Status
+	text   string // substring of the summary, details or fix
+}
+
+type pathCase struct {
+	name   string
+	files  []string // on top of base.yaml
+	port   int32
+	forbid string // a resource that can't be listed
+	want   []want
+}
+
+// runPath gathers a snapshot of the fixtures and runs all checks. Every ✗ and ? must be
+// one the case expects, so a fixture that breaks something else is caught too.
+func runPath(t *testing.T, cases []pathCase) {
+	t.Helper()
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			cs := fake.NewClientset(load(t, append([]string{"base.yaml"}, c.files...)...)...)
+			if c.forbid != "" {
+				cs.PrependReactor("list", c.forbid, func(k8stesting.Action) (bool, runtime.Object, error) {
+					return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: c.forbid}, "", nil)
+				})
+			}
+			s, err := snapshot.Gather(context.Background(), cs, snapshot.Ref{Namespace: "web", Name: "web"},
+				snapshot.Ref{Namespace: "payments", Name: "api"}, snapshot.Scope{}, c.port)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var out strings.Builder
+			results := Run(s)
+			health.Render(&out, results)
+
+			matches := func(r health.Result, w want) bool {
+				text := strings.Join(append([]string{r.Summary, r.Fix}, r.Details...), "\n")
+				return r.Name == w.check && r.Status == w.status && strings.Contains(text, w.text)
+			}
+			for _, w := range c.want {
+				found := false
+				for _, r := range results {
+					found = found || matches(r, w)
+				}
+				if !found {
+					t.Errorf("no %s %s containing %q in:\n%s", w.status.Symbol(), w.check, w.text, out.String())
+				}
+			}
+			for _, r := range results {
+				if r.Status != health.Fail && r.Status != health.Unknown {
+					continue
+				}
+				expected := false
+				for _, w := range c.want {
+					expected = expected || matches(r, w)
+				}
+				if !expected {
+					t.Errorf("unexpected %s %s: %s", r.Status.Symbol(), r.Name, r.Summary)
+				}
+			}
+		})
+	}
+}
+
+func TestServices(t *testing.T) {
+	const pass, fail, unknown = health.Pass, health.Fail, health.Unknown
+	runPath(t, []pathCase{
+		{name: "healthy", want: []want{
+			{"service", pass, "payments/api: 80 → 8080 (http), its only port"},
+			{"endpoints", pass, "B is listed and ready"}}},
+		{name: "wrong named port", files: []string{"svc-wrong-named-port.yaml"}, want: []want{
+			{"service", fail, `targetPort "web"`}, {"service", fail, "8080 (http)"}}},
+		{name: "undeclared port", files: []string{"svc-undeclared-port.yaml", "netpol-none.yaml"}, want: []want{
+			{"service", unknown, "B doesn't declare 9999/TCP"}}},
+		{name: "selector typo", files: []string{"svc-selector-typo.yaml"}, want: []want{
+			{"service", unknown, "Service api also wants tier=frontend (B has backend)"}}},
+		{name: "not ready", files: []string{"b-not-ready.yaml"}, want: []want{
+			{"pod B", pass, "not Ready"}, {"endpoints", fail, "B is not Ready"}, {"endpoints", fail, "container api is not ready"}}},
+		{name: "not listed", files: []string{"b-not-listed.yaml"}, want: []want{
+			{"endpoints", fail, "isn't in its EndpointSlices"}}},
+		{name: "local only, other node", files: []string{"svc-local-only.yaml"}, want: []want{
+			{"endpoints", fail, "internalTrafficPolicy is Local"}}},
+		{name: "--port exposed", port: 80, want: []want{{"service", pass, "80 → 8080 (http)"}}},
+		{name: "--port not exposed", port: 8080, want: []want{
+			{"service", fail, "no Service in front of B exposes port 8080; api has 80"}}},
+		{name: "several ports, no --port", files: []string{"svc-two-ports.yaml"}, want: []want{
+			{"service", pass, "80 → 8080"}, {"service", pass, "81 → 8080"}}},
+		{name: "headless, no --port", files: []string{"svc-headless.yaml"}, want: []want{
+			{"service", unknown, "A has to dial 8080"}}},
+		{name: "headless, --port is the container port", port: 8080, files: []string{"svc-headless.yaml"}, want: []want{
+			{"service", pass, "80 → 8080"}}},
+		{name: "headless, --port is the Service port", port: 80, files: []string{"svc-headless.yaml"}, want: []want{
+			{"service", fail, "headless, so dialling 80"}}},
+		{name: "Services forbidden", forbid: "services", want: []want{{"service", unknown, "can't list Services"}}},
+		{name: "EndpointSlices forbidden", forbid: "endpointslices", want: []want{{"endpoints", unknown, "can't list EndpointSlices"}}},
+	})
+}

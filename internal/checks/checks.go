@@ -17,5 +17,6 @@ func Run(s *snapshot.Snapshot) []health.Result {
 			Summary: "not checked: both pods need to be running and have an IP first",
 		})
 	}
-	return results
+	services, _ := checkServices(s)
+	return append(results, services...)
 }

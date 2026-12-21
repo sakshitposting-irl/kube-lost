@@ -1,0 +1,20 @@
+apiVersion: v1
+kind: Pod
+metadata: {name: api, namespace: payments, labels: {app: api, tier: backend}}
+spec:
+  nodeName: n2
+  containers: [{name: api, image: nginx, ports: [{name: http, containerPort: 8080}]}]
+status:
+  phase: Running
+  podIP: 10.42.1.7
+  conditions: [{type: Ready, status: "False"}]
+  containerStatuses: [{name: api, ready: false, restartCount: 0, image: nginx, imageID: "", state: {running: {}}}]
+---
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata: {name: api-1, namespace: payments, labels: {kubernetes.io/service-name: api}}
+addressType: IPv4
+endpoints:
+  - addresses: [10.42.1.7]
+    conditions: {ready: false}
+    targetRef: {kind: Pod, namespace: payments, name: api}

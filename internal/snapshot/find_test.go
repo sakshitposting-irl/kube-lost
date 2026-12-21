@@ -60,7 +60,7 @@ func TestGatherFindsPods(t *testing.T) {
 			}
 			a, _ := ParseRef(c.a)
 			b, _ := ParseRef(c.b)
-			s, err := Gather(context.Background(), cs, a, b, c.scope)
+			s, err := Gather(context.Background(), cs, a, b, c.scope, 0)
 			if c.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), c.wantErr) {
 					t.Fatalf("err = %v, want %q", err, c.wantErr)
