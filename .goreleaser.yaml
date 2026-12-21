@@ -1,0 +1,15 @@
+version: 2
+project_name: kubectl-lost
+builds:
+  - main: ./cmd/kubectl-lost
+    binary: kubectl-lost
+    env: [CGO_ENABLED=0]
+    flags: [-trimpath]
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+archives:
+  - name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+checksum: {name_template: checksums.txt}

@@ -25,10 +25,10 @@ import (
 	"os"
 	"time"
 
-	"kubectl-lost/internal/checks"
-	"kubectl-lost/internal/config"
-	"kubectl-lost/internal/health"
-	"kubectl-lost/internal/snapshot"
+	"github.com/sakshitposting-irl/kube-lost/internal/checks"
+	"github.com/sakshitposting-irl/kube-lost/internal/config"
+	"github.com/sakshitposting-irl/kube-lost/internal/health"
+	"github.com/sakshitposting-irl/kube-lost/internal/snapshot"
 
 	"github.com/spf13/cobra"
 	"k8s.io/cli-runtime/pkg/genericclioptions"

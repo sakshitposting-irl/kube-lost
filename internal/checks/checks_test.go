@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"kubectl-lost/internal/health"
-	"kubectl-lost/internal/snapshot"
+	"github.com/sakshitposting-irl/kube-lost/internal/health"
+	"github.com/sakshitposting-irl/kube-lost/internal/snapshot"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"

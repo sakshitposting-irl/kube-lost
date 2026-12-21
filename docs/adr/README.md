@@ -9,7 +9,7 @@ expensive to reverse; don't write one for anything that's easy to change.
 | [0002](0002-static-first-probe-later.md) | Static pass first; `--probe` is opt-in and comes later | Accepted |
 | [0003](0003-checks-over-a-snapshot.md) | Gather once, run checks as pure functions over a snapshot | Accepted |
 | [0004](0004-networkpolicy-evaluation.md) | NetworkPolicy is evaluated as an allow-list | Accepted |
-| [0005](0005-fixtures.md) | One set of YAML fixtures for unit tests now and kind later | Accepted |
+| [0005](0005-fixtures.md) | YAML fixtures for unit tests, k3d for real traffic | Accepted |
 | [0006](0006-bare-run-checks-dns-and-kube-proxy.md) | A bare `kubectl lost` checks DNS and kube-proxy, then prints help | Accepted |
 | [0007](0007-per-context-config.md) | Per-context overrides in `~/.kube/lost.yaml` | Accepted |
 | [0008](0008-finding-pods-and-the-port.md) | Finding pods A and B, and which port to check | Accepted |
@@ -21,4 +21,4 @@ expensive to reverse; don't write one for anything that's easy to change.
 - Service mesh detection (Istio/Linkerd)
 - CNI-specific policy (Calico, Cilium): v1 reports "can't see"
 - Targets other than a pod (`svc/<name>`, hostname, external IP)
-- Krew packaging, and whether the name `lost` is free
+- Krew packaging (the name `lost` was free on 2026-12-21)

@@ -7,8 +7,8 @@ import (
 	"slices"
 	"strings"
 
-	"kubectl-lost/internal/health"
-	"kubectl-lost/internal/snapshot"
+	"github.com/sakshitposting-irl/kube-lost/internal/health"
+	"github.com/sakshitposting-irl/kube-lost/internal/snapshot"
 )
 
 // Run runs every A -> B check, in the order a packet meets them.

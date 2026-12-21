@@ -1,4 +1,4 @@
-module kubectl-lost
+module github.com/sakshitposting-irl/kube-lost
 
 go 1.26.10
 

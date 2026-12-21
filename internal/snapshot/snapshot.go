@@ -5,8 +5,8 @@ package snapshot
 import (
 	"context"
 
-	"kubectl-lost/internal/config"
-	"kubectl-lost/internal/health"
+	"github.com/sakshitposting-irl/kube-lost/internal/config"
+	"github.com/sakshitposting-irl/kube-lost/internal/health"
 
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"

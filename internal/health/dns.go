@@ -14,7 +14,7 @@ import (
 	"fmt"
 	"sort"
 
-	"kubectl-lost/internal/config"
+	"github.com/sakshitposting-irl/kube-lost/internal/config"
 
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"

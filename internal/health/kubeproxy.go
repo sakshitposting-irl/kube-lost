@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strings"
 
-	"kubectl-lost/internal/config"
+	"github.com/sakshitposting-irl/kube-lost/internal/config"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"

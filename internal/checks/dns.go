@@ -5,8 +5,8 @@ import (
 	"slices"
 	"strconv"
 
-	"kubectl-lost/internal/health"
-	"kubectl-lost/internal/snapshot"
+	"github.com/sakshitposting-irl/kube-lost/internal/health"
+	"github.com/sakshitposting-irl/kube-lost/internal/snapshot"
 
 	corev1 "k8s.io/api/core/v1"
 )
