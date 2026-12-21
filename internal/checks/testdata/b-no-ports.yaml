@@ -1,0 +1,21 @@
+# B behind no Service and declaring no port: the port is unknown without --port.
+apiVersion: v1
+kind: Pod
+metadata: {name: api, namespace: payments, labels: {app: api}}
+spec:
+  nodeName: n2
+  containers: [{name: api, image: nginx}]
+status:
+  phase: Running
+  podIP: 10.42.1.7
+  conditions: [{type: Ready, status: "True"}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: api, namespace: payments}
+spec: {clusterIP: 10.43.0.20, selector: {app: other}, ports: [{port: 80}]}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: web-egress, namespace: web}
+spec: {podSelector: {matchLabels: {app: other}}, policyTypes: [Egress]}

@@ -3,6 +3,8 @@
 package checks
 
 import (
+	"fmt"
+
 	"kubectl-lost/internal/health"
 	"kubectl-lost/internal/snapshot"
 )
@@ -17,6 +19,25 @@ func Run(s *snapshot.Snapshot) []health.Result {
 			Summary: "not checked: both pods need to be running and have an IP first",
 		})
 	}
-	services, _ := checkServices(s)
-	return append(results, services...)
+	services, targets := checkServices(s)
+	policies := append(checkPolicies(s, egress, targets), checkPolicies(s, ingress, targets)...)
+	results = append(append(results, services...), policies...)
+
+	// B's pod IP comes last, to narrow down a Service failure (ADR 0008).
+	if health.AnyFailed(services) && allPass(policies) {
+		results = append(results, health.Result{
+			Name:    "pod IP",
+			Summary: fmt.Sprintf("nothing blocks A from dialling B directly on %s, so the break is at the Service", s.B.Status.PodIP),
+		})
+	}
+	return results
+}
+
+func allPass(rs []health.Result) bool {
+	for _, r := range rs {
+		if r.Status != health.Pass {
+			return false
+		}
+	}
+	return true
 }

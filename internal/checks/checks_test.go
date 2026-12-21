@@ -147,3 +147,63 @@ func TestServices(t *testing.T) {
 		{name: "EndpointSlices forbidden", forbid: "endpointslices", want: []want{{"endpoints", unknown, "can't list EndpointSlices"}}},
 	})
 }
+
+func TestNetworkPolicies(t *testing.T) {
+	const pass, fail, unknown = health.Pass, health.Fail, health.Unknown
+	runPath(t, []pathCase{
+		{name: "allowed on both sides", want: []want{
+			{"egress", pass, "A → B on 8080/TCP: allowed by web/web-egress"},
+			{"ingress", pass, "A → B on 8080/TCP: allowed by payments/api-ingress"}}},
+		{name: "no policies", files: []string{"netpol-none.yaml"}, want: []want{
+			{"egress", pass, "no NetworkPolicy restricts A's egress"},
+			{"ingress", pass, "no NetworkPolicy restricts B's ingress"}}},
+		{name: "policies add up", files: []string{"netpol-second-allows.yaml"}, want: []want{
+			{"ingress", pass, "allowed by payments/api-ingress"}}},
+		{name: "default deny", files: []string{"netpol-deny-ingress.yaml"}, want: []want{
+			{"ingress", fail, "has no ingress rules"}}},
+		{name: "egress blocked", files: []string{"netpol-egress-dns-only.yaml"}, want: []want{
+			{"egress", fail, "wants namespace labels kubernetes.io/metadata.name=kube-system"}}},
+		{name: "namespace label missing", files: []string{"ns-label-missing.yaml"}, want: []want{
+			{"ingress", fail, "wants namespace labels team=web, but namespace web has kubernetes.io/metadata.name=web"}}},
+		{name: "forgotten namespaceSelector", files: []string{"netpol-no-namespace-selector.yaml"}, want: []want{
+			{"ingress", fail, "only allows pods in namespace payments, but A is in web"}}},
+		{name: "wrong pod label", files: []string{"netpol-wrong-pod-label.yaml"}, want: []want{
+			{"ingress", fail, "wants pod labels app=website, but A has app=web"}}},
+		{name: "wrong port and protocol", files: []string{"netpol-wrong-port.yaml"}, want: []want{
+			{"ingress", fail, "allows port 80, not 8080; allows UDP, not TCP"}}},
+		{name: "port range", files: []string{"netpol-port-range.yaml"}, want: []want{{"ingress", pass, "allowed by"}}},
+		{name: "ipBlock around a pod IP", files: []string{"netpol-ipblock-inside.yaml"}, want: []want{
+			{"ingress", unknown, "depends on the CNI"}}},
+		{name: "ipBlock except", files: []string{"netpol-ipblock-except.yaml"}, want: []want{
+			{"ingress", fail, "doesn't cover A's IP 10.42.0.5"}}},
+		{name: "A on hostNetwork", files: []string{"a-hostnetwork.yaml"}, want: []want{
+			{"egress", unknown, "uses hostNetwork"}, {"ingress", unknown, "A uses hostNetwork"}}},
+		{name: "unknown port", files: []string{"b-no-ports.yaml"}, want: []want{
+			{"service", unknown, "no Service selects B"}, {"ingress", unknown, "the port is unknown"}}},
+		{name: "unknown port, given with --port", port: 8080, files: []string{"b-no-ports.yaml"}, want: []want{
+			{"service", unknown, "no Service selects B"}, {"ingress", pass, "allowed by"}}},
+		{name: "policies forbidden", forbid: "networkpolicies", want: []want{
+			{"egress", unknown, "can't list NetworkPolicies"}, {"ingress", unknown, "can't list NetworkPolicies"}}},
+		{name: "pod IP narrows down a Service failure", files: []string{"b-not-ready.yaml"}, want: []want{
+			{"endpoints", fail, ""}, {"pod IP", pass, "the break is at the Service"}}},
+	})
+}
+
+// Every way a namespace's labels can be unreadable ends in "?", not a verdict.
+func TestUnreadableNamespaceLabels(t *testing.T) {
+	cs := fake.NewClientset(load(t, "base.yaml")...)
+	cs.PrependReactor("get", "namespaces", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "namespaces"}, "", nil)
+	})
+	s, err := snapshot.Gather(context.Background(), cs, snapshot.Ref{Namespace: "web", Name: "web"},
+		snapshot.Ref{Namespace: "payments", Name: "api"}, snapshot.Scope{}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []direction{egress, ingress} {
+		r := checkPolicies(s, dir, []target{{8080, "TCP"}})[0]
+		if r.Status != health.Unknown || !strings.Contains(strings.Join(r.Details, "\n"), "can't read the labels") {
+			t.Errorf("%s: got %s %q %q", dir, r.Status.Symbol(), r.Summary, r.Details)
+		}
+	}
+}

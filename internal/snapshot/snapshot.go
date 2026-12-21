@@ -7,6 +7,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 )
@@ -18,6 +19,11 @@ type Snapshot struct {
 
 	Services []corev1.Service            // all in B's namespace
 	Slices   []discoveryv1.EndpointSlice // all in B's namespace
+
+	Policies map[string][]networkingv1.NetworkPolicy // by namespace: A's and B's
+
+	// NamespaceLabels has the labels of the namespaces that matter, by name.
+	NamespaceLabels map[string]map[string]string
 
 	// Errors holds the reads that failed, by what was being read. A check that needs
 	// one of these reports "?", never ✓.
@@ -31,6 +37,10 @@ const (
 	Services Kind = "Services"
 	Slices   Kind = "EndpointSlices"
 )
+
+// Policies and namespaces are read one namespace at a time, so each has its own key.
+func PoliciesIn(ns string) Kind { return Kind("NetworkPolicies in " + ns) }
+func LabelsOf(ns string) Kind   { return Kind("namespace " + ns) }
 
 // Gather makes every API call. Failing to find either pod is an error: there's nothing
 // to diagnose. Any other failure is recorded in Errors and the run continues.
@@ -46,7 +56,12 @@ func Gather(ctx context.Context, cs kubernetes.Interface, a, b Ref, scope Scope,
 	if podA.Namespace == podB.Namespace && podA.Name == podB.Name {
 		return nil, errSamePod
 	}
-	s := &Snapshot{A: podA, B: podB, Port: port, Errors: map[Kind]error{}}
+	s := &Snapshot{
+		A: podA, B: podB, Port: port,
+		Policies:        map[string][]networkingv1.NetworkPolicy{},
+		NamespaceLabels: map[string]map[string]string{},
+		Errors:          map[Kind]error{},
+	}
 
 	if list, err := cs.CoreV1().Services(podB.Namespace).List(ctx, metav1.ListOptions{}); err != nil {
 		s.Errors[Services] = err
@@ -58,5 +73,33 @@ func Gather(ctx context.Context, cs kubernetes.Interface, a, b Ref, scope Scope,
 	} else {
 		s.Slices = list.Items
 	}
+	for _, ns := range []string{podA.Namespace, podB.Namespace} {
+		if _, done := s.Policies[ns]; done {
+			continue // A and B share a namespace
+		}
+		list, err := cs.NetworkingV1().NetworkPolicies(ns).List(ctx, metav1.ListOptions{})
+		if err != nil {
+			s.Errors[PoliciesIn(ns)] = err
+			continue
+		}
+		s.Policies[ns] = list.Items
+	}
+	s.gatherNamespace(ctx, cs, podA.Namespace)
+	s.gatherNamespace(ctx, cs, podB.Namespace)
 	return s, nil
+}
+
+func (s *Snapshot) gatherNamespace(ctx context.Context, cs kubernetes.Interface, name string) {
+	if _, done := s.NamespaceLabels[name]; done {
+		return
+	}
+	ns, err := cs.CoreV1().Namespaces().Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		s.Errors[LabelsOf(name)] = err
+		return
+	}
+	s.NamespaceLabels[name] = ns.Labels
+	if ns.Labels == nil {
+		s.NamespaceLabels[name] = map[string]string{}
+	}
 }
