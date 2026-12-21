@@ -75,7 +75,7 @@ func CheckKubeProxy(ctx context.Context, cs kubernetes.Interface, override *conf
 	// and it also catches CrashLoopBackOff (phase Running, Ready false).
 	healthy := map[string]bool{}
 	for i := range pods {
-		if podReady(&pods[i]) && pods[i].Spec.NodeName != "" {
+		if PodReady(&pods[i]) && pods[i].Spec.NodeName != "" {
 			healthy[pods[i].Spec.NodeName] = true
 		}
 	}

@@ -14,7 +14,8 @@ Service drops it (EndpointSlice `ready: false`) and requests through the Service
 
 ### Naming the pods
 - A pod is `<ns>/<pod>` or a bare `<pod>`.
-- A bare `<pod>` is searched for in all namespaces.
+- A bare `<pod>` with `-n` is looked for only in that namespace, as with kubectl.
+- A bare `<pod>` without `-n` is searched for in all namespaces.
   - Found in more than one: exit 2 and list them ("api-5c2b is in payments, staging; use
     ns/pod"). No guessing.
   - Listing all namespaces is forbidden: look in the context's namespace instead. Not there:

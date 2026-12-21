@@ -17,10 +17,13 @@ func TestRunArgs(t *testing.T) {
 	}{
 		{"-h: help on stdout", []string{"-h"}, 0, "Usage:", ""},
 		{"--help: help on stdout", []string{"--help"}, 0, "Usage:", ""},
-		{"unknown flag: error and help on stderr", []string{"--probe"}, 2, "", "unknown flag: --probe"},
+		{"unknown flag: error and help on stderr", []string{"--prot"}, 2, "", "unknown flag: --prot"},
+		{"--probe: not implemented", []string{"a", "b", "--probe"}, 2, "", "--probe is not implemented yet"},
+		{"--port out of range", []string{"a", "b", "--port", "70000"}, 2, "", "--port must be 1-65535"},
+		{"--port without pods", []string{"--port", "80"}, 2, "", "--port needs two pods"},
 		{"kubectl flag -n accepted", []string{"-n", "web", "-h"}, 0, "Usage:", ""},
 		{"one arg: help on stderr", []string{"a"}, 2, "", "Usage:"},
-		{"two args: not implemented", []string{"a", "b"}, 2, "", "not implemented yet"},
+		{"malformed pod", []string{"a", "x/y/z"}, 2, "", "pod B: want <ns>/<pod> or <pod>"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
